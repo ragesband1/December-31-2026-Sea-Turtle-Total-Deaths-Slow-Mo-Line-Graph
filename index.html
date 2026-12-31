@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sea Turtle Total Deaths — Slow-Mo Line Graph</title>
+  <style>
+    :root {
+      --bg: #070d12;
+      --panel: #0d1720;
+      --ink: #e6f4f1;
+      --muted: #8aa3b0;
+      --accent: #10f5a8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top, #102430, var(--bg) 65%);
+      color: var(--ink);
+      font-family: system-ui, -apple-system, sans-serif;
+      padding: 20px;
+    }
+    .card {
+      width: min(920px, 100%);
+      background: var(--panel);
+      border: 1px solid rgba(16, 245, 168, 0.22);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    }
+    .top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    h1 { font-size: 1.15rem; margin: 0; }
+    .readout { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+    canvas {
+      width: 100%;
+      height: 400px;
+      display: block;
+      background: #081017;
+      border-radius: 12px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-top: 14px;
+    }
+    button {
+      background: #132533;
+      color: var(--ink);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px;
+      padding: 8px 14px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    input[type="range"] { flex: 1; min-width: 180px; accent-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top">
+      <h1>Total Sea Turtle Deaths (Dec 15–30, 2026)</h1>
+      <div class="readout" id="readout">Dec 15: 143</div>
+    </div>
+    <canvas id="chart" width="880" height="400"></canvas>
+    <div class="controls">
+      <button id="playBtn">Pause</button>
+      <button id="replayBtn">Replay</button>
+      <button class="speed active" data-speed="0.25">0.25x</button>
+      <button class="speed" data-speed="0.5">0.5x</button>
+      <button class="speed" data-speed="1">1x</button>
+      <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" />
+    </div>
+  </div>
+  <script>
+    const rows = [
+      ["Dec 15", 143], ["Dec 16", 188], ["Dec 17", 206], ["Dec 18", 225],
+      ["Dec 19", 232], ["Dec 20", 239], ["Dec 21", 247], ["Dec 22", 254],
+      ["Dec 23", 258], ["Dec 24", 263], ["Dec 25", 267], ["Dec 26", 271],
+      ["Dec 27", 272], ["Dec 28", 282], ["Dec 29", 290], ["Dec 30", 306]
+    ];
+    const canvas = document.getElementById("chart");
+    const ctx = canvas.getContext("2d");
+    const readout = document.getElementById("readout");
+    const playBtn = document.getElementById("playBtn");
+    const replayBtn = document.getElementById("replayBtn");
+    const scrub = document.getElementById("scrub");
+    const speedBtns = [...document.querySelectorAll(".speed")];
+
+    let progress = 0;
+    let playing = true;
+    let speed = 0.25;
+    let lastTs = null;
+
+    const pad = { top: 28, right: 28, bottom: 48, left: 60 };
+    const minY = 120;
+    const maxY = 320;
+
+    function pt(i) {
+      const w = canvas.width - pad.left - pad.right;
+      const h = canvas.height - pad.top - pad.bottom;
+      return {
+        x: pad.left + (i / (rows.length - 1)) * w,
+        y: pad.top + h - ((rows[i][1] - minY) / (maxY - minY)) * h
+      };
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const w = canvas.width - pad.left - pad.right;
+      const h = canvas.height - pad.top - pad.bottom;
+
+      // Grid & labels
+      ctx.strokeStyle = "rgba(138,163,176,0.16)";
+      ctx.fillStyle = "#8aa3b0";
+      ctx.font = "12px system-ui, sans-serif";
+      for (let v = minY; v <= maxY; v += 40) {
+        const y = pad.top + h - ((v - minY) / (maxY - minY)) * h;
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + w, y); ctx.stroke();
+        ctx.fillText(String(v), 14, y + 4);
+      }
+      rows.forEach(([label], i) => {
+        if (i % 2 === 0 || i === rows.length - 1) {
+          const x = pt(i).x;
+          ctx.fillText(label, x - 18, canvas.height - 16);
+        }
+      });
+
+      const segs = rows.length - 1;
+      const exact = progress * segs;
+      const full = Math.floor(exact);
+      const frac = exact - full;
+
+      // Line
+      const grad = ctx.createLinearGradient(0, 0, canvas.width, 0);
+      grad.addColorStop(0, "#10f5a8");
+      grad.addColorStop(0.65, "#38bdf8");
+      grad.addColorStop(1, "#f472b6");
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 3.5;
+      ctx.shadowColor = "rgba(16, 245, 168, 0.55)";
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      for (let i = 0; i <= Math.min(full, segs); i++) {
+        const p = pt(i);
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      }
+      let head = pt(0);
+      let curVal = rows[0][1];
+      let curLabel = rows[0][0];
+      if (full < segs) {
+        const a = pt(full), b = pt(full + 1);
+        head = { x: a.x + (b.x - a.x) * frac, y: a.y + (b.y - a.y) * frac };
+        ctx.lineTo(head.x, head.y);
+        curVal = Math.round(rows[full][1] + (rows[full + 1][1] - rows[full][1]) * frac);
+        curLabel = `${rows[full][0]} → ${rows[full + 1][0]}`;
+      } else {
+        head = pt(segs);
+        curVal = rows[segs][1];
+        curLabel = rows[segs][0];
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      // Rainbow leading halo
+      const halo = ctx.createRadialGradient(head.x, head.y, 2, head.x, head.y, 22);
+      halo.addColorStop(0, "#ffffff");
+      halo.addColorStop(0.4, "rgba(16, 245, 168, 0.85)");
+      halo.addColorStop(0.75, "rgba(168, 85, 247, 0.45)");
+      halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = halo;
+      ctx.beginPath(); ctx.arc(head.x, head.y, 22, 0, Math.PI * 2); ctx.fill();
+
+      readout.textContent = `${curLabel}: ${curVal} (${Math.round(progress * 100)}%)`;
+      scrub.value = progress.toFixed(3);
+    }
+
+    function tick(ts) {
+      if (lastTs !== null && playing) {
+        const dt = (ts - lastTs) / 1000;
+        progress = Math.min(1, progress + dt * 0.14 * speed);
+        if (progress >= 1) playing = false;
+        playBtn.textContent = playing ? "Pause" : "Play";
+      }
+      lastTs = ts;
+      draw();
+      requestAnimationFrame(tick);
+    }
+
+    playBtn.onclick = () => {
+      if (progress >= 1) progress = 0;
+      playing = !playing;
+      playBtn.textContent = playing ? "Pause" : "Play";
+    };
+    replayBtn.onclick = () => { progress = 0; playing = true; playBtn.textContent = "Pause"; };
+    scrub.oninput = (e) => { playing = false; playBtn.textContent = "Play"; progress = parseFloat(e.target.value); };
+    speedBtns.forEach((btn) => {
+      btn.onclick = () => {
+        speedBtns.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        speed = parseFloat(btn.dataset.speed);
+      };
+    });
+
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
